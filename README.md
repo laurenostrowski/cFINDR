@@ -1,12 +1,12 @@
 <h2 align='center'>cFINDR: continuous Flow-field Inference from Neural Data using Deep Recurrent Networks</h2>
 
-This repository contains a modified version of [FINDR](https://github.com/Brody-Lab/findr) adapted for **continuous sEEG recordings** rather than spike trains. The core architecture — separating task-relevant dynamics from noise and learning a governing differential equation — is preserved, but the observation model has been replaced to accommodate log high-gamma power envelopes extracted from multi-site sEEG.
+This repository contains a modified version of [FINDR](https://github.com/Brody-Lab/findr) adapted for **continuous neural signals** (e.g. sEEG, ECoG, M/EEG) rather than spike trains. It was developed on log high-gamma power envelopes from multi-site sEEG. The core architecture — separating task-relevant dynamics from noise and learning a governing differential equation — is preserved, but the observation model has been replaced with a Gaussian likelihood.
 
 ## Key modifications
 
 | Component | Original FINDR | This version |
 |---|---|---|
-| Input signal | Spike counts (integer) | Log high-gamma power (continuous, float) |
+| Input signal | Spike counts (integer) | Continuous signal, e.g. log high-gamma power (float) |
 | Observation model | Poisson likelihood | Gaussian likelihood |
 | Per-channel noise | — | Learned variance σ² per electrode |
 | Reconstruction loss | *x* log λ − λ | (*x* − μ)² / 2σ² + log σ |
@@ -57,12 +57,13 @@ Data must be stored as an `.npz` file with the following fields:
 
 | Field | Shape | Description |
 |---|---|---|
-| `spikes` | trials × time × channels | Log high-gamma power per time bin |
+| `spikes` | trials × time × channels | Continuous neural signal per time bin |
 | `externalinputs` | trials × time × input_dim | Stimulus or task inputs (float or int) |
 | `lengths` | trials | Trial duration in time bins |
 | `times` | trials | Trial onset timestamps |
+| `condition_labels` *(optional)* | trials | Integer condition label per trial. If present, cross-validation folds are stratified by it, and it is required for `--balance_conditions` |
 
-> **Note:** The `spikes` field is not renamed from the original FINDR, but represents log high-gamma power in this instantiation. Values should be log-transformed power envelopes (e.g. log of the analytic amplitude in the 70–150 Hz band) and z-scored (or otherwise normalized) across the session prior to input.
+> **Note:** The `spikes` field is not renamed from the original FINDR, but holds the continuous signal. Each channel should be approximately Gaussian and z-scored (or otherwise normalized) across the session before input. For sEEG/ECoG high gamma, this is typically the log of the analytic amplitude in the 70–150 Hz band.
 
 ---
 
@@ -71,11 +72,30 @@ Data must be stored as an `.npz` file with the following fields:
 ```bash
 module load anaconda/2024.10
 conda activate findr
-python main.py --datapath=$datafilepath --workdir=$analysispath
+python main.py --datapath=$datafilepath --workdir=$analysispath --bin_width=$binwidth
 ```
 
 `$datafilepath` — path to the `.npz` data file  
-`$analysispath` — directory where trained model parameters are saved
+`$analysispath` — directory where trained model parameters are saved  
+`$binwidth` — time bin width of the data in seconds (e.g. `0.0078125` for 128 Hz)
+
+`main.py` runs in one of three modes:
+
+1. **Architecture search** (no `--learning_rate`): Optuna search over learning rate, network sizes and latent dimensionality, with channel gating disabled.
+2. **Gate sparsity search** (`--learning_rate`, `--feature_size`, `--net_size`, `--latent_size` and `--search_sparse`): Optuna search over the L1 weight on the channel gates, with the architecture fixed.
+3. **Single fit** (architecture flags without `--search_sparse`).
+
+Other options:
+
+| Flag | Default | Description |
+|---|---|---|
+| `--tau` | 0.2 | Latent time constant in seconds; the Euler step is `bin_width / tau` (original FINDR: 0.1) |
+| `--posterior_input_mask` | all on | Comma-separated multipliers on the external inputs seen by the encoder and posterior (e.g. `0,0,1,1` withholds inputs 0 and 1); the prior flow always receives all inputs |
+| `--balance_conditions` | off | Train on a random subset with equal trial counts per condition (requires `condition_labels`) |
+| `--beta` | 4.0 | Weight of the KL term between posterior and prior drifts |
+| `--l2_prior`, `--l2_posterior`, `--l2_encoder`, `--l2_readout` | 3.0, 3.0, 0.1, 0.1 | Per-module L2 penalties on weight matrices |
+
+The defaults for `--beta` and the L2 penalties were chosen for sEEG high gamma and may need re-tuning for other signals.
 
 Training typically takes a few hours on a single A100 GPU.
 

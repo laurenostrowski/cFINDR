@@ -276,11 +276,11 @@ class FINDR(nn.Module):
   alpha: float = 1.0
   noise_level: float = 1.0
   constrain_prior: bool = False
-  use_gaussian: bool = False           # use Gaussian observation model for continuous data (e.g., sEEG)
-  use_channel_gating: bool = False     # enable per-channel gating (for multi-region sEEG data)
+  use_gaussian: bool = False           # use Gaussian observation model for continuous data (e.g., sEEG, ECoG, M/EEG)
+  use_channel_gating: bool = False     # enable learned per-channel gates on the readout
   posterior_input_mask: Sequence[float] = None  # per-input multiplier for the encoder / posterior only (None = all on);
-                                                # e.g. (0, 0, 1, 1) withholds the language one-hot from the posterior,
-                                                # which then has to infer language from the neural data; the prior flow
+                                                # e.g. (0, 0, 1, 1) withholds inputs 0 and 1 from the posterior,
+                                                # which then has to infer them from the neural data; the prior flow
                                                 # always receives all inputs
 
   def setup(self):
@@ -301,7 +301,7 @@ class FINDR(nn.Module):
     self.task_related_latents_to_neurons = nn.Dense(
       self.num_neurons,
       name='task_related_latents_to_neurons',
-      use_bias=True  # sEEG: learned bias replaces external baseline
+      use_bias=True  # Gaussian model: learned bias replaces the external baseline
     )
 
     if self.use_gaussian:
@@ -368,7 +368,7 @@ class FINDR(nn.Module):
     )
     
     # output layer: map latents to observations
-    outputs = self.task_related_latents_to_neurons(z) # + baseline_inputs # sEEG: bias learned internally
+    outputs = self.task_related_latents_to_neurons(z) # + baseline_inputs # Gaussian model: bias learned internally
 
     if self.use_channel_gating:
       gates = jax.nn.sigmoid(self.channel_gates_raw)

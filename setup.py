@@ -5,11 +5,10 @@ with open("requirements.txt") as file:
     requirements = file.read().splitlines()
 
 setup(
-    name="findr",
-    author="Timothy Doyeon Kim",
-    author_email="timothy.doyeon.kim@gmail.com",
-    description="Flow-field inference for neural data using deep recurrent networks (FINDR)",
-    url="https://github.com/Brody-Lab/findr",
+    name="cfindr",
+    author="Lauren Ostrowski (modified from FINDR by Timothy Doyeon Kim)",
+    description="FINDR adapted to continuous neural signals with a Gaussian observation model (cFINDR)",
+    url="https://github.com/laurenostrowski/cFINDR",
     install_requires=requirements,
     packages=find_packages(),
 )

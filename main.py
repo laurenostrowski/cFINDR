@@ -32,20 +32,22 @@ flags.DEFINE_integer('seed', 0, 'JAX random seed for model initialization')
 flags.DEFINE_integer('k_cv', 1, 'Cross-validation fold to train (1-5)')
 flags.DEFINE_integer('num_epochs', 400, 'Number of training epochs')
 flags.DEFINE_string('basedir', None, 'Base directory for baseline.npy (defaults to parent of workdir)')
-flags.DEFINE_float('alpha', 0.039, 'Euler step in units of the time constant: bin width / tau '
-                   '(0.039 = 7.8 ms / 200 ms at 128 Hz; 0.2 = 40 ms / 200 ms)')
+flags.DEFINE_float('bin_width', None, 'Time bin width of the data in seconds (e.g. 1/128 for 128 Hz)')
+flags.DEFINE_float('tau', 0.2, 'Latent time constant in seconds; the Euler step is alpha = bin_width / tau '
+                   '(original FINDR for spike trains: 0.1)')
 flags.DEFINE_integer('anneal_epochs', 200, 'Epochs for the KL weight to reach 99 %; best-validation selection '
                      'starts after them (original: 458, beta_inc_rate = 0.99)')
 flags.DEFINE_float('beta', 4.0, 'Weight of the KL term between posterior and prior drifts (original: 2)')
-flags.DEFINE_boolean('posterior_language', True, 'Give the encoder / posterior the language one-hot (inputs 0, 1). '
-                     'False: withheld (posterior must infer language from the data); the prior flow always gets it')
+flags.DEFINE_list('posterior_input_mask', None, 'Per-input multipliers for the external inputs seen by the encoder and '
+                  'posterior, e.g. 0,0,1,1 withholds inputs 0 and 1 (the posterior must then infer them from the '
+                  'neural data). The prior flow always receives all inputs. Default: all inputs on')
 flags.DEFINE_float('l2_prior', 3.0, 'L2 on prior-flow weight matrices')
 flags.DEFINE_float('l2_posterior', 3.0, 'L2 on posterior-SDE weight matrices')
 flags.DEFINE_float('l2_encoder', 0.1, 'L2 on inference-GRU weight matrices')
 flags.DEFINE_float('l2_readout', 0.1, 'L2 on readout weight matrix')
-## balance_languages arg used for specfic project application
-flags.DEFINE_boolean('balance_languages', True, 'Train on a random language-balanced subset of trials drawn from '
-                     '--seed (the larger language subsampled to the smaller one\'s count; the folds split that subset)')
+flags.DEFINE_boolean('balance_conditions', False, 'Train on a random condition-balanced subset of trials drawn from '
+                     '--seed (each condition subsampled to the smallest one\'s count; the folds split that subset). '
+                     'Requires condition_labels in the data file')
 
 def get_config(k_cv, num_epochs, learning_rate, feature_size, net_size, latent_size, lambda_sparse=1e-4, seed=0):
   """Get the default hyperparameter configuration."""
@@ -60,7 +62,7 @@ def get_config(k_cv, num_epochs, learning_rate, feature_size, net_size, latent_s
   config.beta = FLAGS.beta  # KL weight: higher = posterior latents must follow the prior flow more closely
   config.noise_level = 1.
   config.cosine_epochs = 190
-  config.alpha = FLAGS.alpha  # bin width / tau (tau = 200 ms): 0.039 at 128 Hz, 0.2 at 40 ms bins
+  config.alpha = FLAGS.bin_width / FLAGS.tau  # Euler step in units of the latent time constant
   config.task_related_latent_size = latent_size
   config.n_splits = 5 # 5-fold cross-validation
   config.l2_prior = FLAGS.l2_prior          # L2 on weight matrices per module (replaces l2_coeff, which was
@@ -78,10 +80,11 @@ def get_config(k_cv, num_epochs, learning_rate, feature_size, net_size, latent_s
   config.earlymiddle_epochs = 0
   config.baseline_fit = False
   config.constrain_prior = False
-  config.use_gaussian = True        # added for sEEG data
-  config.use_channel_gating = True  # added for sEEG data
-  config.posterior_input_mask = None if FLAGS.posterior_language else [0., 0., 1., 1.]  # [dutch, english, image, speaking]
-  config.balance_languages = FLAGS.balance_languages
+  config.use_gaussian = True        # Gaussian observation model for continuous signals
+  config.use_channel_gating = True  # learned per-channel gates with L1 sparsity
+  config.posterior_input_mask = ([float(x) for x in FLAGS.posterior_input_mask]
+                                 if FLAGS.posterior_input_mask else None)
+  config.balance_conditions = FLAGS.balance_conditions
 
   return config
 
@@ -103,24 +106,13 @@ def main(argv):
       # net_size = trial.suggest_categorical('net_size', [200, 300, 400, 500]) # ~480 inputs
       # latent_size = trial.suggest_categorical('latent_size', [2, 4, 8, 10, 12, 16])
 
-      ##### sEEG patients
+      # search ranges used for the multi-region sEEG data this code was developed on; adjust them for
+      # other channel counts
       learning_rate = trial.suggest_float('learning_rate', 0.001, 0.01, log=True)
       feature_size = trial.suggest_int('feature_size', 30, 200, step=25)
       net_size = trial.suggest_int('net_size', 50, 400, step=50)
       latent_size = trial.suggest_int('latent_size', 12, 32, step=4)
 
-      # ##### grid patient -- bipolar montage
-      # learning_rate = trial.suggest_float('learning_rate', 0.001, 0.01, log=True)
-      # feature_size = trial.suggest_int('feature_size', 10, 50, step=10)
-      # net_size = trial.suggest_int('net_size', 20, 160, step=20)
-      # latent_size = trial.suggest_int('latent_size', 6, 20, step=2)
-
-      ##### grid patient -- common reference
-      # learning_rate = trial.suggest_float('learning_rate', 0.001, 0.01, log=True)
-      # feature_size = trial.suggest_int('feature_size', 10, 40, step=5)
-      # net_size = trial.suggest_int('net_size', 20, 120, step=20)
-      # latent_size = trial.suggest_int('latent_size', 4, 16, step=2)
-      
       config = get_config(
         k_cv=1, 
         num_epochs=1500, 
@@ -202,5 +194,5 @@ def main(argv):
     train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=True, basedir=basedir)
 
 if __name__ == '__main__':
-  flags.mark_flags_as_required(['datapath', 'workdir'])
+  flags.mark_flags_as_required(['datapath', 'workdir', 'bin_width'])
   app.run(main)

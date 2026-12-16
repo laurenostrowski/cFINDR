@@ -17,7 +17,7 @@ from jax.scipy.special import gammaln
 from flax.core import freeze, unfreeze
 from flax import linen as nn
 from flax import serialization
-from flax.training import train_state, orbax_utils
+from flax.training import train_state, orbax_utils, checkpoints
 import orbax.checkpoint as ocp
 from flax import traverse_util
 from flax import struct
@@ -52,8 +52,8 @@ def create_train_state(
     inference_network_size = config.inference_network_size,
     num_neurons = xs['spikes'].shape[-1],
     constrain_prior = config.constrain_prior,
-    use_gaussian = config.use_gaussian,             # added for sEEG data
-    use_channel_gating = config.use_channel_gating,  # added for sEEG data
+    use_gaussian = config.use_gaussian,             # Gaussian observation model
+    use_channel_gating = config.use_channel_gating,  # per-channel gates on the readout
     posterior_input_mask = (tuple(config.posterior_input_mask)
                             if config.get('posterior_input_mask') is not None else None)
   )
@@ -120,7 +120,7 @@ def apply_model(
   def loss_fn(params): 
     outputs, obs_var, z, mu, mu_theta, mu_phi, std, gates = state.apply_fn(
       {'params': params},
-      batch['spikes'], # actually high-gamma power for Gaussian model
+      batch['spikes'], # continuous neural signal (field name kept from the original FINDR)
       batch['externalinputs'], 
       batch['baselineinputs'],
       batch['lengths'], 
@@ -274,6 +274,10 @@ def train_and_evaluate(
     The train state (which includes the `.params`).
   """
   print(f"Starting train_and_evaluate with datapath: {datapath}")
+  workdir = os.path.abspath(workdir)  # orbax checkpointing requires an absolute path
+  if not config.use_gaussian:
+    raise ValueError('cFINDR supports only the Gaussian observation model (use_gaussian=True); '
+                     'for spike counts, use the original FINDR (https://github.com/Brody-Lab/findr)')
 
   print(f"Loading data...")
   train_ds, val_ds, test_ds, ds, perms = get_datasets(
@@ -284,7 +288,7 @@ def train_and_evaluate(
     n_splits=config.n_splits,
     baseline_fit=config.baseline_fit,
     basedir=basedir if basedir is not None else os.path.dirname(workdir),
-    balance_seed=config.seed if config.get('balance_languages', False) else None
+    balance_seed=config.seed if config.get('balance_conditions', False) else None
   )
   print(f"Data loaded. Train size: {len(train_ds['spikes'])}")
 
@@ -311,11 +315,12 @@ def train_and_evaluate(
   # the epoch around which the coefficient to the KL divergence term reaches 0.99
   annealing_epochs = np.floor(np.log(0.01)/np.log(config.beta_inc_rate)).astype(int)
 
-  # train only the first 0.3s
+  # early / middle curriculum weights (only used when config.earlymiddle_epochs > 0)
+  # train only the first 30 bins (0.3 s at the original FINDR's 10 ms bins)
   early_loss_weights = -1. * jnp.ones_like(train_ds['spikes'][0,:,0])
   early_loss_weights = early_loss_weights.at[:30].set(0.)
-  
-  # train only the first 0.5s
+
+  # train only the first 50 bins (0.5 s at 10 ms bins)
   middle_loss_weights = -1. * jnp.ones_like(train_ds['spikes'][0,:,0])
   middle_loss_weights = middle_loss_weights.at[:50].set(0.)
 
@@ -505,12 +510,13 @@ def train_and_evaluate(
 
   return min(ckpt['losses']['val_losses'][(config.earlymiddle_epochs + annealing_epochs):])
 
-def balanced_trials(language_labels, seed):
-  """sorted indices of a random language-balanced subset: each language subsampled to the smaller one's count"""
+def balanced_trials(condition_labels, seed):
+  """sorted indices of a random condition-balanced subset: each condition subsampled to the smallest one's count"""
   rng = np.random.default_rng(seed)
-  n = np.bincount(language_labels).min()
-  return np.sort(np.concatenate([rng.choice(np.flatnonzero(language_labels == l), n, replace=False)
-                                 for l in np.unique(language_labels)]))
+  conditions = np.unique(condition_labels)
+  n = min(np.sum(condition_labels == c) for c in conditions)
+  return np.sort(np.concatenate([rng.choice(np.flatnonzero(condition_labels == c), n, replace=False)
+                                 for c in conditions]))
 
 def get_datasets(datapath, workdir, randseedpath=None, k_cv=1, n_splits=5, baseline_fit=False, basedir=None,
                  balance_seed=None):
@@ -536,22 +542,34 @@ def get_datasets(datapath, workdir, randseedpath=None, k_cv=1, n_splits=5, basel
   except(KeyError):
     times = np.arange(0, data['spikes'].shape[0])
 
-  # language_labels = data['externalinputs'][:, 0, 0].astype(int)
-  language_labels = (data['language_labels'].astype(int) if 'language_labels' in data 
-                     else data['externalinputs'][np.arange(len(data['lengths'])), data['lengths'] // 2, 0].astype(int))
-  # balance_seed: train on a random language-balanced subset drawn from it (the folds split that subset); the
+  # optional per-trial condition labels: folds are stratified by them, and they are required for
+  # balance_seed. 'language_labels' is accepted as an older name for the same field
+  if 'condition_labels' in data:
+    condition_labels = data['condition_labels']
+  elif 'language_labels' in data:
+    condition_labels = data['language_labels']
+  else:
+    condition_labels = None
+  # balance_seed: train on a random condition-balanced subset drawn from it (the folds split that subset); the
   # subset's trial indices are saved as workdir/trials.npy
-  trials = np.arange(len(language_labels))
+  trials = np.arange(data['spikes'].shape[0])
   if balance_seed is not None:
-    trials = balanced_trials(language_labels, balance_seed)
+    if condition_labels is None:
+      raise ValueError('balance_conditions requires a condition_labels field in the data file')
+    trials = balanced_trials(condition_labels, balance_seed)
     os.makedirs(workdir, exist_ok=True)
     np.save(os.path.join(workdir, 'trials.npy'), trials)
-    print(f"language-balanced subset (seed {balance_seed}): {len(trials)} of {len(language_labels)} trials")
-  kf = StratifiedKFold(n_splits=n_splits, random_state=random_seed, shuffle=True)
+    print(f"condition-balanced subset (seed {balance_seed}): {len(trials)} of {len(condition_labels)} trials")
+  if condition_labels is not None:
+    kf = StratifiedKFold(n_splits=n_splits, random_state=random_seed, shuffle=True)
+    splits = kf.split(trials, condition_labels[trials])
+  else:
+    kf = KFold(n_splits=n_splits, random_state=random_seed, shuffle=True)
+    splits = kf.split(trials)
   train_valid_indices = []
   test_indices = []
   np.random.seed(seed=random_seed)
-  for i, (train_valid_index, test_index) in enumerate(kf.split(trials, language_labels[trials])):
+  for i, (train_valid_index, test_index) in enumerate(splits):
     train_valid_indices.append(np.random.permutation(trials[train_valid_index]))
     test_indices.append(np.random.permutation(trials[test_index]))
 
@@ -565,7 +583,12 @@ def get_datasets(datapath, workdir, randseedpath=None, k_cv=1, n_splits=5, basel
 
   baselinepath = basedir
 
-  if os.path.exists(baselinepath + '/baseline.npy'):
+  if not baseline_fit:
+    # Gaussian model: the readout's learned bias replaces the external baseline, which the model does not use.
+    # A broadcastable zero array is passed only to keep the model's call signature; nothing is read from or
+    # written to disk
+    baseline = np.zeros((data['spikes'].shape[0], 1, data['spikes'].shape[2]), dtype=np.float32)
+  elif os.path.exists(baselinepath + '/baseline.npy'):
     baselines = np.load(baselinepath + '/baseline.npy')
     baseline = baselines[:,:,:,k_cv-1]
   else:
@@ -607,14 +630,6 @@ def get_datasets(datapath, workdir, randseedpath=None, k_cv=1, n_splits=5, basel
       )
       baseline = baselines[:,:,:,k_cv-1]
       np.save(baselinepath + '/baseline.npy', baselines)
-    else:
-      # no baselinefor Gaussian sEEG data with learned bias
-      baseline = np.zeros((
-        data['spikes'].shape[0],
-        data['spikes'].shape[1],
-        data['spikes'].shape[2]
-      ))
-      np.save(baselinepath + '/baseline.npy', np.stack([baseline]*n_splits, axis=3))
 
   train_ds = {
     'spikes': data['spikes'][train_indices[k_cv-1],:,:],
