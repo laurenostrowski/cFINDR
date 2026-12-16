@@ -3,11 +3,11 @@
 
 ## Lambda sparse search with previously defined hyperparams (gating enabled)
 # python main.py --datapath=data.npz --workdir=checkpoints \
-#   --learning_rate=0.01 --feature_size=30 --net_size=100 --latent_size=10 --search_sparse
+#   --learning_rate=0.001 --feature_size=30 --net_size=100 --latent_size=10 --search_sparse
 
 ## Single run with specified params (no search)
 # python main.py --datapath=data.npz --workdir=checkpoints \
-#   --learning_rate=0.01 --feature_size=30 --net_size=100 --latent_size=10
+#   --learning_rate=0.001 --feature_size=30 --net_size=100 --latent_size=10
 
 from absl import app
 from absl import flags
@@ -43,6 +43,7 @@ flags.DEFINE_float('l2_prior', 3.0, 'L2 on prior-flow weight matrices')
 flags.DEFINE_float('l2_posterior', 3.0, 'L2 on posterior-SDE weight matrices')
 flags.DEFINE_float('l2_encoder', 0.1, 'L2 on inference-GRU weight matrices')
 flags.DEFINE_float('l2_readout', 0.1, 'L2 on readout weight matrix')
+## balance_languages arg used for specfic project application
 flags.DEFINE_boolean('balance_languages', True, 'Train on a random language-balanced subset of trials drawn from '
                      '--seed (the larger language subsampled to the smaller one\'s count; the folds split that subset)')
 
