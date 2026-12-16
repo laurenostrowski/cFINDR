@@ -45,7 +45,7 @@ git clone https://github.com/laurenostrowski/cFINDR.git
 module load anaconda/2024.10
 conda create --name findr python=3.12
 conda activate findr
-cd findr
+cd cFINDR
 pip install -e .
 ```
 
