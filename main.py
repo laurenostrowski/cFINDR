@@ -1,12 +1,12 @@
 ## Initial architecture search (gating disabled)
-# python main.py --datapath=data.npz --workdir=checkpoints
+# python main.py --datapath=data.npz --workdir=checkpoints --bin_width=0.0078125
 
 ## Lambda sparse search with previously defined hyperparams (gating enabled)
-# python main.py --datapath=data.npz --workdir=checkpoints \
+# python main.py --datapath=data.npz --workdir=checkpoints --bin_width=0.0078125 \
 #   --learning_rate=0.001 --feature_size=30 --net_size=100 --latent_size=10 --search_sparse
 
 ## Single run with specified params (no search)
-# python main.py --datapath=data.npz --workdir=checkpoints \
+# python main.py --datapath=data.npz --workdir=checkpoints --bin_width=0.0078125 \
 #   --learning_rate=0.001 --feature_size=30 --net_size=100 --latent_size=10
 
 from absl import app
