@@ -31,7 +31,6 @@ flags.DEFINE_boolean('search_sparse', False, 'Run Optuna search for lambda_spars
 flags.DEFINE_integer('seed', 0, 'JAX random seed for model initialization')
 flags.DEFINE_integer('k_cv', 1, 'Cross-validation fold to train (1-5)')
 flags.DEFINE_integer('num_epochs', 400, 'Number of training epochs')
-flags.DEFINE_string('basedir', None, 'Base directory for baseline.npy (defaults to parent of workdir)')
 flags.DEFINE_float('bin_width', None, 'Time bin width of the data in seconds (e.g. 1/128 for 128 Hz)')
 flags.DEFINE_float('tau', 0.2, 'Latent time constant in seconds; the Euler step is alpha = bin_width / tau '
                    '(original FINDR for spike trains: 0.1)')
@@ -78,7 +77,6 @@ def get_config(k_cv, num_epochs, learning_rate, feature_size, net_size, latent_s
   config.beta_inc_rate = float(0.01 ** (1. / FLAGS.anneal_epochs))  # KL weight 1 - rate**epoch reaches 99 % at anneal_epochs
   config.lossw_inc_rate = 1.  # decreasing this value increases lossw faster
   config.earlymiddle_epochs = 0
-  config.baseline_fit = False
   config.constrain_prior = False
   config.use_gaussian = True        # Gaussian observation model for continuous signals
   config.use_channel_gating = True  # learned per-channel gates with L1 sparsity
@@ -91,9 +89,6 @@ def get_config(k_cv, num_epochs, learning_rate, feature_size, net_size, latent_s
 def main(argv):
   if len(argv) > 1:
     raise app.UsageError('Too many command-line arguments.')
-
-  # basedir: where baseline.npy lives. defaults to parent of workdir.
-  basedir = FLAGS.basedir if FLAGS.basedir is not None else os.path.dirname(FLAGS.workdir)
 
   # determine mode: architecture search vs lambda search
   run_architecture_search = (FLAGS.learning_rate is None)
@@ -123,8 +118,7 @@ def main(argv):
         lambda_sparse=1e-4
       )
       config.use_channel_gating = False  # disable during architecture search
-      return train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=False,
-                                      basedir=basedir)
+      return train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=False)
 
     study = optuna.create_study()
     study.optimize(objective, n_trials=30)
@@ -140,8 +134,7 @@ def main(argv):
       lambda_sparse=1e-4
     )
     config.use_channel_gating = False
-    train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=True,
-                             basedir=basedir)
+    train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=True)
     logging.info('Best architecture params: %s', study.best_params)
     
   elif FLAGS.search_sparse:
@@ -159,8 +152,7 @@ def main(argv):
         lambda_sparse=lambda_sparse
       )
       config.use_channel_gating = True  # enabled for lambda search
-      return train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=False,
-                                      basedir=basedir)
+      return train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=False)
 
     study = optuna.create_study()
     study.optimize(objective, n_trials=30)
@@ -175,8 +167,7 @@ def main(argv):
       latent_size=FLAGS.latent_size,
       lambda_sparse=study.best_params['lambda_sparse']
     )
-    train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=True,
-                             basedir=basedir)
+    train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=True)
     logging.info('Best lambda_sparse: %s', study.best_params['lambda_sparse'])
     
   else:
@@ -191,7 +182,7 @@ def main(argv):
       lambda_sparse=FLAGS.lambda_sparse,
       seed=FLAGS.seed
     )
-    train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=True, basedir=basedir)
+    train.train_and_evaluate(config, FLAGS.datapath, FLAGS.workdir, ckpt_save=True)
 
 if __name__ == '__main__':
   flags.mark_flags_as_required(['datapath', 'workdir', 'bin_width'])

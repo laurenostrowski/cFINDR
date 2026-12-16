@@ -1,4 +1,5 @@
-## Modified to take in sEEG data (swapped Poisson observation model for Gaussian likelihood)
+## Modified for continuous neural data (Poisson observation model and fitted spike-rate baseline replaced by a
+## Gaussian likelihood with a learned readout bias)
 ## Further modified: per-module L2 (prior / posterior / encoder / readout), best-validation epoch recorded
 
 import functools
@@ -11,9 +12,7 @@ import jax
 import numpy as np
 import pandas as pd
 from typing import Any, Callable, Dict, Tuple, Sequence
-from jax.nn import softplus
 from jax import lax, random, numpy as jnp
-from jax.scipy.special import gammaln
 from flax.core import freeze, unfreeze
 from flax import linen as nn
 from flax import serialization
@@ -28,8 +27,6 @@ import models
 import findr_utils as utils
 import os
 
-BIN_WIDTH = 0.01 # in seconds
-SMALL_CONSTANT = 1e-5
 Array = Any
 FLAGS = flags.FLAGS
 PRNGKey = Any
@@ -263,8 +260,7 @@ def train_and_evaluate(
   datapath: str,
   workdir: str,
   randseedpath: str = None,
-  ckpt_save: bool = True,
-  basedir: str = None
+  ckpt_save: bool = True
 ) -> train_state.TrainState:
   """Execute model training and evaluation loop.
   Args:
@@ -286,8 +282,6 @@ def train_and_evaluate(
     randseedpath,
     k_cv=config.k_cv, 
     n_splits=config.n_splits,
-    baseline_fit=config.baseline_fit,
-    basedir=basedir if basedir is not None else os.path.dirname(workdir),
     balance_seed=config.seed if config.get('balance_conditions', False) else None
   )
   print(f"Data loaded. Train size: {len(train_ds['spikes'])}")
@@ -518,10 +512,7 @@ def balanced_trials(condition_labels, seed):
   return np.sort(np.concatenate([rng.choice(np.flatnonzero(condition_labels == c), n, replace=False)
                                  for c in conditions]))
 
-def get_datasets(datapath, workdir, randseedpath=None, k_cv=1, n_splits=5, baseline_fit=False, basedir=None,
-                 balance_seed=None):
-  if basedir is None:
-    basedir = workdir
+def get_datasets(datapath, workdir, randseedpath=None, k_cv=1, n_splits=5, balance_seed=None):
   if randseedpath:
     df = pd.read_csv(randseedpath)
     one_hot = np.array(
@@ -533,14 +524,7 @@ def get_datasets(datapath, workdir, randseedpath=None, k_cv=1, n_splits=5, basel
       random_seed = 17
   else:
     random_seed = 17
-  dt = BIN_WIDTH
   data = np.load(datapath)
-  
-  # we need to check if the data has keyword 'times'
-  try:
-    times = data['times']
-  except(KeyError):
-    times = np.arange(0, data['spikes'].shape[0])
 
   # optional per-trial condition labels: folds are stratified by them, and they are required for
   # balance_seed. 'language_labels' is accepted as an older name for the same field
@@ -581,55 +565,9 @@ def get_datasets(datapath, workdir, randseedpath=None, k_cv=1, n_splits=5, basel
   train_indices.append(train_valid_indices[-1][~np.isin(train_valid_indices[-1], test_indices[0])])
   valid_indices.append(train_valid_indices[-1][np.isin(train_valid_indices[-1], test_indices[0])])
 
-  baselinepath = basedir
-
-  if not baseline_fit:
-    # Gaussian model: the readout's learned bias replaces the external baseline, which the model does not use.
-    # A broadcastable zero array is passed only to keep the model's call signature; nothing is read from or
-    # written to disk
-    baseline = np.zeros((data['spikes'].shape[0], 1, data['spikes'].shape[2]), dtype=np.float32)
-  elif os.path.exists(baselinepath + '/baseline.npy'):
-    baselines = np.load(baselinepath + '/baseline.npy')
-    baseline = baselines[:,:,:,k_cv-1]
-  else:
-    os.makedirs(baselinepath, exist_ok=True)
-    spikes_across_trials1 = np.zeros((data['spikes'].shape[0], 1, data['spikes'].shape[2]))
-    for trial in range(data['spikes'].shape[0]):
-      spikes_across_trials1[trial, 0, :] = np.mean(
-        data['spikes'][trial, :data['lengths'][trial], :], 
-        axis=0
-      )/dt
-
-    try:
-      baseline_hz = data['baseline_hz']
-      spikes_across_trials = np.reshape(
-        baseline_hz, 
-        (baseline_hz.shape[0], 1, baseline_hz.shape[1])
-      )
-      # alpha = np.mean(spikes_across_trials1, axis=0)[0, :] / np.mean(spikes_across_trials, axis=0)[0, :]
-      # spikes_across_trials = spikes_across_trials * alpha
-    except(KeyError):
-      spikes_across_trials = spikes_across_trials1
-    
-    if baseline_fit:
-      baselines_across_trials = utils.infer_baseline_across_trials(
-        times,
-        spikes_across_trials, 
-        train_indices, 
-        valid_indices,
-        n_splits
-      )
-
-      baselines = utils.infer_baseline(
-        data['spikes'],
-        data['lengths'],
-        baselines_across_trials,
-        train_indices, 
-        valid_indices,
-        n_splits
-      )
-      baseline = baselines[:,:,:,k_cv-1]
-      np.save(baselinepath + '/baseline.npy', baselines)
+  # the readout's learned bias replaces the original FINDR's fitted spike-rate baseline, which the model does not
+  # use. A broadcastable zero array is passed only to keep the model's call signature
+  baseline = np.zeros((data['spikes'].shape[0], 1, data['spikes'].shape[2]), dtype=np.float32)
 
   train_ds = {
     'spikes': data['spikes'][train_indices[k_cv-1],:,:],
@@ -718,29 +656,6 @@ def kl_divergence(
     utils.mask_sequences(kld, lengths) > 0
     )
   return kld_masked
-
-def neg_poisson_log_likelihood(
-  outputs: Array, 
-  spikes: Array, 
-  lengths: Array,
-  loss_weights: Array,
-  lossw_inc_rate: float,
-  counter: int
-) -> float:
-  """Calculates Poisson negative log likelihood given rates and spikes.
-  formula: -log(e^(-r) / n! * r^n)
-          = r - n*log(r) + log(n!)
-  """
-  dt = BIN_WIDTH
-  rates = softplus(outputs) + SMALL_CONSTANT
-  result = dt*rates - spikes * jnp.log(dt*rates) + gammaln(spikes + 1.0)
-  nll = jnp.sum(result, axis=-1)
-  weights = beta(lossw_inc_rate, counter) * loss_weights + 1.
-  weights = weights / jnp.sum(weights) * 100.
-  masked_nll = jnp.sum(
-    utils.mask_sequences(nll, lengths) * weights
-  ) / jnp.sum((utils.mask_sequences(nll, lengths) > 0))
-  return masked_nll
 
 def neg_gaussian_log_likelihood(
     means: Array,
