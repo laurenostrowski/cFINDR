@@ -55,8 +55,6 @@ from models import (
     flip_sequences,
     PosteriorSDE,
     GNSDE,
-    Constrained_GNSDE,
-    NTRGRU,
     Reduce,
     InitialState,
     SimpleGRU,

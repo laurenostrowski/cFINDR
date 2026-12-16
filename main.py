@@ -77,7 +77,6 @@ def get_config(k_cv, num_epochs, learning_rate, feature_size, net_size, latent_s
   config.beta_inc_rate = float(0.01 ** (1. / FLAGS.anneal_epochs))  # KL weight 1 - rate**epoch reaches 99 % at anneal_epochs
   config.lossw_inc_rate = 1.  # decreasing this value increases lossw faster
   config.earlymiddle_epochs = 0
-  config.constrain_prior = False
   config.use_gaussian = True        # Gaussian observation model for continuous signals
   config.use_channel_gating = True  # learned per-channel gates with L1 sparsity
   config.posterior_input_mask = ([float(x) for x in FLAGS.posterior_input_mask]

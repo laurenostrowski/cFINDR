@@ -100,58 +100,6 @@ class GNSDE(nn.Module):
     # Use a dummy key since the default state init fn is just zeros.
     return GNSDECell.initialize_carry(rng, (batch_size,), hidden_size, init_fn)
 
-class Constrained_GNSDE(nn.Module):
-  """The model for the prior process."""
-  features: Sequence[int]
-  alpha: float = 1.0
-
-  @functools.partial(
-      nn.transforms.scan,
-      variable_broadcast='params',
-      in_axes=1, out_axes=1,
-      split_rngs={'params': False})
-  @nn.compact
-  def __call__(self, carry, x, noise):
-    gnsde_state, (y, mu_theta, mu) = Constrained_GNSDECell(self.features, self.alpha)(
-      carry,
-      x,
-      noise
-    )
-    return gnsde_state, (y, mu_theta, mu)
-  
-  @staticmethod
-  def initialize_carry(
-    rng: PRNGKey, 
-    batch_size: int, 
-    hidden_size: int, 
-    init_fn=initializers.normal(stddev=0.01)
-  ):
-    # Use a dummy key since the default state init fn is just zeros.
-    return Constrained_GNSDECell.initialize_carry(rng, (batch_size,), hidden_size, init_fn)
-
-class NTRGRU(nn.Module):
-  """A simple unidirectional GRU that takes no input."""
-
-  @functools.partial(
-      nn.transforms.scan,
-      variable_broadcast='params',
-      in_axes=1, out_axes=1,
-      split_rngs={'params': False})
-  @nn.compact
-  def __call__(self, carry, x):
-    basegru_state, y = NTRGRUCell()(carry, x)
-    return basegru_state, y
-  
-  @staticmethod
-  def initialize_carry(
-    rng: PRNGKey, 
-    batch_size: int, 
-    hidden_size: int, 
-    init_fn=initializers.ones_init()
-  ):
-    # Use a dummy key since the default state init fn is just zeros.
-    return NTRGRUCell.initialize_carry(rng, (batch_size,), hidden_size, init_fn)
-
 class Reduce(nn.Module):
   num_latents: int
 
@@ -275,7 +223,6 @@ class FINDR(nn.Module):
   num_neurons: int
   alpha: float = 1.0
   noise_level: float = 1.0
-  constrain_prior: bool = False
   use_gaussian: bool = False           # use Gaussian observation model for continuous data (e.g., sEEG, ECoG, M/EEG)
   use_channel_gating: bool = False     # enable learned per-channel gates on the readout
   posterior_input_mask: Sequence[float] = None  # per-input multiplier for the encoder / posterior only (None = all on);

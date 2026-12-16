@@ -48,7 +48,6 @@ def create_train_state(
     task_related_latent_size = config.task_related_latent_size,
     inference_network_size = config.inference_network_size,
     num_neurons = xs['spikes'].shape[-1],
-    constrain_prior = config.constrain_prior,
     use_gaussian = config.use_gaussian,             # Gaussian observation model
     use_channel_gating = config.use_channel_gating,  # per-channel gates on the readout
     posterior_input_mask = (tuple(config.posterior_input_mask)
