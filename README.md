@@ -42,11 +42,16 @@ This version extends that framework to the continuous-valued, multi-region sEEG 
 
 ```bash
 git clone https://github.com/laurenostrowski/cFINDR.git
-module load anaconda/2024.10
 conda create --name findr python=3.12
 conda activate findr
 cd cFINDR
 pip install -e .
+```
+
+This installs the CPU version of JAX. To train on an NVIDIA GPU (Linux), also run:
+
+```bash
+pip install "jax[cuda12]==0.6.0"
 ```
 
 ---
@@ -69,7 +74,6 @@ Data must be stored as an `.npz` file with the following fields:
 ## Training
 
 ```bash
-module load anaconda/2024.10
 conda activate findr
 python main.py --datapath=$datafilepath --workdir=$analysispath --bin_width=$binwidth
 ```
