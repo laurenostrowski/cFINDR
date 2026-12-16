@@ -9,7 +9,7 @@ This repository contains a modified version of [FINDR](https://github.com/Brody-
 | Input signal | Spike counts (integer) | Continuous signal, e.g. log high-gamma power (float) |
 | Observation model | Poisson likelihood | Gaussian likelihood |
 | Per-channel noise | — | Learned variance σ² per channel |
-| Reconstruction loss (negative log-likelihood) | λ − *x* log λ | (*x* − μ)² / 2σ² + log σ |
+| Reconstruction loss | λ − *x* log λ | (*x* − μ)² / 2σ² + log σ |
 | Readout offset | Fitted per-neuron firing-rate baseline | Learned per-channel bias |
 | Channel selection | — | Learned per-channel gates on the readout, with L1 sparsity |
 
