@@ -80,7 +80,7 @@ python main.py --datapath=$datafilepath --workdir=$analysispath --bin_width=$bin
 
 `$datafilepath` — path to the `.npz` data file  
 `$analysispath` — directory where trained model parameters are saved  
-`$binwidth` — time bin width of the data in seconds (e.g. `0.0078125` for 128 Hz)
+`$binwidth` — time bin width of the data in seconds
 
 `main.py` runs in one of three modes:
 
@@ -98,7 +98,7 @@ Other options:
 | `--beta` | 4.0 | Weight of the KL term between posterior and prior drifts |
 | `--l2_prior`, `--l2_posterior`, `--l2_encoder`, `--l2_readout` | 3.0, 3.0, 0.1, 0.1 | Per-module L2 penalties on weight matrices |
 
-The defaults for `--beta` and the L2 penalties were chosen for sEEG high gamma and may need re-tuning for other signals.
+The defaults for `--beta` and the L2 penalties were chosen for sEEG log high gamma and may need re-tuning for other signals.
 
 Training typically takes a few hours on a single A100 GPU.
 
