@@ -81,6 +81,12 @@ Training typically takes a few hours on a single A100 GPU.
 
 ---
 
+## Experimental code
+
+`experimental/` contains a supervised variant (fixed temporal windows with a centroid distance loss) written for a specific bilingual speech production paradigm. It assumes that paradigm's trial events, binary labels and sampling rate, and is not intended for general use. See `experimental/README.md`.
+
+---
+
 ## Citation
 
 If you use this modified version, please also cite the original FINDR paper:
