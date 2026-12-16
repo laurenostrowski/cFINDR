@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.egg-info/
+
+# Data and model outputs
+*.npz
+*.npy
+checkpoints/
+
+# Notebooks and OS
+.ipynb_checkpoints/
+.DS_Store
