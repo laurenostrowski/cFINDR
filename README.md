@@ -67,7 +67,7 @@ Data must be stored as an `.npz` file with the following fields:
 | `lengths` | trials | Trial duration in time bins |
 | `condition_labels` *(optional)* | trials | Integer condition label per trial. If present, cross-validation folds are stratified by it, and it is required for `--balance_conditions` |
 
-> **Note:** The `spikes` field is not renamed from the original FINDR, but holds the continuous signal. Each channel should be approximately Gaussian and z-scored (or otherwise normalized) across the session before input. For sEEG/ECoG high gamma, this is typically the log of the analytic amplitude in the 70–150 Hz band.
+> **Note:** The `spikes` field is not renamed from the original FINDR, but holds the continuous signal. Each channel should be approximately Gaussian and z-scored (or otherwise normalized) across the session before input. For M/EEG and ECoG data, this is typically the log of the analytic amplitude in the 70–150 Hz band.
 
 ---
 
