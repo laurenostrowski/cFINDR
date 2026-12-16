@@ -1,4 +1,3 @@
-# This file contains python adaptations of the original code by Thomas Luo
 import numpy as np
 import math as math
 from jax import lax, random, numpy as jnp
